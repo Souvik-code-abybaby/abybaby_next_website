@@ -16,10 +16,12 @@ export default function EventHoverPanel({ hoveredEvent }) {
           >
             {/* Preview Image */}
             <Image
-              src={hoveredEvent.image}
-              alt={hoveredEvent.name}
-              className="w-full rounded-xl object-cover mb-4 h-[150px]"
-            />
+  src={hoveredEvent.image}
+  alt={hoveredEvent.name}
+  width={400}
+  height={150}
+  className="w-full rounded-xl object-cover mb-4 h-[150px]"
+/>
 
             {/* Name */}
             <h3 className="font-semibold text-gray-900 font-sans text-sm mb-3">

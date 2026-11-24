@@ -1,6 +1,7 @@
-import { sequelize } from "@/config/database";
-import Enquiry from "./Enquiry";
-
+import { sequelize } from "../config/database";
+import Event from "./Event";
+import Message from "./message-sent";
+import Digital from "./Digital";
 const g = globalThis;
 
 // Creates missing tables once per server start.
@@ -11,8 +12,8 @@ export function initDb() {
       g.__dbReady = undefined; // allow a retry on the next request
       throw err;
     });
-  }
+  } 
   return g.__dbReady;
 }
 
-export { sequelize, Enquiry };
+export { sequelize, Event,Message,Digital };

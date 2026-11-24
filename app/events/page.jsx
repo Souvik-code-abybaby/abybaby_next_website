@@ -4,14 +4,29 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Calendar, MapPin, Users, ArrowRight, X, Send } from "lucide-react";
 import logo from "../../public/assets/images/logo.webp";
-import { EVENTS } from "../../public/events/events";
 import Link from "next/link";
 import EventHoverPanel from "../components/ui/EventHoverPanel";
-import ProgressItem from "../components/ui/ProgressItem";
-import EventHighlights from "../components/ui/EventHighlights";
 import JsonLd from "../components/JsonLd";
 import { buildBreadcrumbSchema } from "../seo/breadcrumbSchema";
 import { buildEventSchema } from "../seo/eventSchema";
+
+// ── Map one DB row from /api/events-all to the shape this page uses ─────────
+// API fields:  title, eventType, eventTimingType (1 = upcoming, 0 = past),
+//              attendance, headerBanner, othersFilePath, location, description
+function mapEvent(r) {
+  return {
+    id: r.id,
+    name: r.title ?? "",
+    type: r.eventType,
+    status: r.eventTimingType === 1 ? "upcoming" : "expired",
+    location: r.location,
+    attendees: r.attendance,
+    image: r.headerBanner,
+    modalImage: r.othersFilePath,
+    description: r.description,
+  };
+}
+
 // ── Skeleton for a single event card while its image loads ──────────────────
 function EventCardSkeleton() {
   return (
@@ -40,21 +55,25 @@ function EventCard({ event, showType, onHover, onLeave, onClick }) {
       onMouseLeave={() => onLeave?.()}
       onClick={() => onClick?.(event)}
     >
-      {/* Image */}
-      <div className="relative">
+      {/* Image: string paths from the database need fill + a sized parent */}
+      <div className="relative h-[200px] w-full">
         {!imgLoaded && (
-          <div className="absolute inset-0 w-full h-[200px] bg-gray-200 animate-pulse" />
+          <div className="absolute inset-0 bg-gray-200 animate-pulse" />
         )}
-        <Image
-          src={event.image}
-          alt={event.name}
-          onLoad={() => setImgLoaded(true)}
-          className={`w-full object-cover h-[200px] transition-opacity duration-300 ${
-            imgLoaded ? "opacity-100" : "opacity-0"
-          }`}
-        />
+        {event.image && (
+          <Image
+            src={event.image}
+            alt={event.name}
+            fill
+            sizes="(max-width: 640px) 100vw, 50vw"
+            onLoad={() => setImgLoaded(true)}
+            className={`object-cover transition-opacity duration-300 ${
+              imgLoaded ? "opacity-100" : "opacity-0"
+            }`}
+          />
+        )}
         {showType && (
-          <span className="absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-linear-to-r from-lime-800 to-lime-600  text-[11px] text-white ">
+          <span className="absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-linear-to-r from-lime-800 to-lime-600 text-[11px] text-white">
             {event.type}
           </span>
         )}
@@ -70,12 +89,12 @@ function EventCard({ event, showType, onHover, onLeave, onClick }) {
 
         <div className="mt-3 flex flex-col gap-1.5">
           <div className="flex items-center gap-2 text-gray-500 text-[13px]">
-            <MapPin size={13} className="text-lime-600 flex-0 " />
+            <MapPin size={13} className="text-lime-600 flex-0" />
             {event?.location}
           </div>
           <div className="flex items-center gap-2 text-gray-500 text-[13px]">
             <Users size={13} className="text-lime-600 flex-0" />
-            {event?.attendees.toLocaleString()} Attendance
+            {Number(event?.attendees ?? 0).toLocaleString("en-IN")}+ Attendance
           </div>
         </div>
       </div>
@@ -98,12 +117,9 @@ function EmptyState({ label }) {
 }
 
 // ── Registration form modal ─────────────────────────────────────────────────
-// import { useState } from "react";
-// import { motion, AnimatePresence } from "motion/react";
-// import { X, Send } from "lucide-react";
-
 function RegistrationModal({ event, onClose }) {
-  const GOOGLE_SCRIPT_URL = process.env.VITE_SCRIPT_URL;
+  // In Next.js, browser code can only read variables that start with NEXT_PUBLIC_
+  const GOOGLE_SCRIPT_URL = process.env.NEXT_PUBLIC_SCRIPT_URL;
   const [formData, setFormData] = useState({
     name: "",
     email: "",
@@ -167,7 +183,6 @@ function RegistrationModal({ event, onClose }) {
       async (position) => {
         const latitude = position.coords.latitude;
         const longitude = position.coords.longitude;
-        console.log(latitude, longitude);
         try {
           await fetch(GOOGLE_SCRIPT_URL, {
             method: "POST",
@@ -187,7 +202,6 @@ function RegistrationModal({ event, onClose }) {
           setSubmitted(true);
           setTimeout(resetAndClose, 2000);
         } catch (error) {
-          // console.error(error);
           setSubmitting(false);
           setErrors((prev) => ({
             ...prev,
@@ -196,8 +210,6 @@ function RegistrationModal({ event, onClose }) {
         }
       },
       (error) => {
-        // console.error("Location Error:", error);
-
         setSubmitting(false);
 
         let message = "Unable to get your location.";
@@ -384,14 +396,63 @@ function RegistrationModal({ event, onClose }) {
 }
 
 const ITEMS_PER_PAGE = 4;
+
 // ── Root export ───────────────────────────────────────────────────────────────
-export default  function Page({ onNavigate }) {
+export default function Page() {
+  // Events are loaded from the API (POST /api/events-all), which reads MySQL
+  const [events, setEvents] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch("/api/events-list", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      // {} = every event. Optional filters: { eventTimingType: 1 }, { status: 1 }
+      body: JSON.stringify({}),
+    })
+      .then(async (res) => {
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(
+            typeof json.error === "string"
+              ? json.error
+              : "Failed to load events",
+          );
+        }
+        return json;
+      })
+      .then((json) => {
+        if (!cancelled) {
+          setEvents((json.data ?? []).map(mapEvent));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.error("Events API error:", err);
+          setLoadError(err.message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [hoveredEvent, setHoveredEvent] = useState(null);
-  const [selectedEvent, setSelectedEvent] = useState(null); // ✅ tracks which card's modal is open
-  const [showRegistration, setShowRegistration] = useState(false); // ✅ tracks registration form modal
-  const [modalImgLoaded, setModalImgLoaded] = useState(false); // ✅ tracks the full-screen modal hero image load
-  const [currentImage, setCurrentImage] = useState(0);
-  const [visibleCount, setVisibleCount] = useState(ITEMS_PER_PAGE); // ✅ tracks how many to show
+  const [selectedEvent, setSelectedEvent] = useState(null);
+  const [showRegistration, setShowRegistration] = useState(false);
+  const [modalImgLoaded, setModalImgLoaded] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(ITEMS_PER_PAGE);
   const observerInstanceRef = useRef(null);
   const TABS = [
     { key: "upcoming", label: "Upcoming" },
@@ -405,12 +466,13 @@ export default  function Page({ onNavigate }) {
   useEffect(() => {
     window.scrollTo({
       top: 0,
-      behavior: "smooth", // use "auto" for instant jump
+      behavior: "smooth",
     });
   }, [activeTab]);
-  const upcoming = EVENTS.filter((e) => e.status === "upcoming");
-  const expired = EVENTS.filter((e) => e.status === "expired");
 
+  const upcoming = events?.filter((e) => e.status === "upcoming");
+  const expired = events?.filter((e) => e.status === "expired");
+console.log(upcoming);
   const loaderRef = useCallback((node) => {
     if (observerInstanceRef.current) {
       observerInstanceRef.current.disconnect();
@@ -432,7 +494,7 @@ export default  function Page({ onNavigate }) {
   }, []);
 
   const currentList = activeTab === "upcoming" ? upcoming : expired;
-  const visibleEvents = currentList.slice(0, visibleCount); // ✅ sliced list
+  const visibleEvents = currentList.slice(0, visibleCount);
   const hasMore = visibleCount < currentList.length;
 
   // Close the registration modal automatically if the parent event modal closes
@@ -445,69 +507,76 @@ export default  function Page({ onNavigate }) {
   useEffect(() => {
     setModalImgLoaded(false);
   }, [selectedEvent]);
-  const eventSchemas = buildEventSchema(EVENTS)
+
+  const eventSchemas = buildEventSchema(events);
+
   return (
     <>
-     <JsonLd data={buildBreadcrumbSchema([
-      { name: "Events", url: "https://abybabyevents.com/events" }
-    ])} />
-     {eventSchemas.map((schema, i) => (
-    <JsonLd key={i} data={schema} />
-  ))}
-    <div className="w-full min-h-screen bg-background min-[1160px]:mx-20 min-[770px]:mx-16 mx-0">
-      {/* Page header — matches ProfileView / other section headings */}
-      <div className="sticky top-0 z-10 px-4 pt-4 pb-3 bg-[var(--color-background,#fff)]">
-        <h1 className="font-semibold text-gray-900 font-sans lg:text-3xl md:text-2xl text-xl var(--font-family-body) tracking-[-0.01em]">
-          Events
-        </h1>
-        <p className="text-gray-500 mt-0.5 text-[13px]">
-          Explore our latest events and achievements
-        </p>
+      <JsonLd
+        data={buildBreadcrumbSchema([
+          { name: "Events", url: "https://abybabyevents.com/events" },
+        ])}
+      />
+      {eventSchemas.map((schema, i) => (
+        <JsonLd key={i} data={schema} />
+      ))}
+      <div className="w-full min-h-screen bg-background min-[1160px]:mx-20 min-[770px]:mx-16 mx-0">
+        {/* Page header */}
+        <div className="sticky top-0 z-10 px-4 pt-4 pb-3 bg-[var(--color-background,#fff)]">
+          <h1 className="font-semibold text-gray-900 font-sans lg:text-3xl md:text-2xl text-xl var(--font-family-body) tracking-[-0.01em]">
+            Events
+          </h1>
+          <p className="text-gray-500 mt-0.5 text-[13px]">
+            Explore our latest events and achievements
+          </p>
 
-        {/* Tabs */}
-        <div className="flex gap-2 mt-3">
-          {TABS.map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`px-4 py-1.5 rounded-full transition-all text-sm md:font-medium font-sm ${activeTab === tab.key ? "bg-linear-to-r from-lime-600 to-lime-400 text-white border-none" : "bg-transparent text-[#8e8e93] border border-[#e5e5ea]"} hover:from-lime-800 hover:to-lime-600`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          {/* Tabs */}
+          <div className="flex gap-2 mt-3">
+            {TABS.map((tab) => (
+              <button
+                key={tab.key}
+                onClick={() => setActiveTab(tab.key)}
+                className={`px-4 py-1.5 rounded-full transition-all text-sm md:font-medium font-sm ${activeTab === tab.key ? "bg-linear-to-r from-lime-600 to-lime-400 text-white border-none" : "bg-transparent text-[#8e8e93] border border-[#e5e5ea]"} hover:from-lime-800 hover:to-lime-600`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
 
-      {/* Content */}
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={activeTab}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.18 }}
-          className="px-2 py-5"
-        >
-          {(activeTab === "upcoming" || activeTab === "expired") &&
-            (visibleEvents.length > 0 ? (
+        {/* Content */}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18 }}
+            className="px-2 py-5"
+          >
+            {loading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:grid-cols-2">
+                {Array.from({ length: ITEMS_PER_PAGE }).map((_, i) => (
+                  <EventCardSkeleton key={`loading-${i}`} />
+                ))}
+              </div>
+            ) : loadError ? (
+              <p className="text-center text-red-500 text-sm py-10">
+                Could not load events. Please try again later.
+              </p>
+            ) : visibleEvents.length > 0 ? (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:grid-cols-2">
-                  {visibleEvents.map(
-                    (
-                      event, // ✅ visibleEvents instead of full list
-                    ) => {
-                      return (
-                        <EventCard
-                          key={event.id}
-                          event={event}
-                          showType={activeTab}
-                          onHover={setHoveredEvent}
-                          onLeave={() => setHoveredEvent(null)}
-                          onClick={setSelectedEvent} // ✅ opens the modal for this event
-                        />
-                      );
-                    },
-                  )}
+                  {visibleEvents.map((event) => (
+                    <EventCard
+                      key={event.id}
+                      event={event}
+                      showType={activeTab}
+                      onHover={setHoveredEvent}
+                      onLeave={() => setHoveredEvent(null)}
+                      onClick={setSelectedEvent}
+                    />
+                  ))}
                 </div>
                 {hasMore ? (
                   <div
@@ -527,204 +596,199 @@ export default  function Page({ onNavigate }) {
               <EmptyState
                 label={activeTab === "upcoming" ? "upcoming" : "past"}
               />
-            ))}
-        </motion.div>
-      </AnimatePresence>
+            )}
+          </motion.div>
+        </AnimatePresence>
 
-      {/* ── Full-screen event modal — mirrors ExhibitionSection's modal ── */}
-      <AnimatePresence>
-        {selectedEvent && (
-          <motion.div
-            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-md sm:p-6 p-0 w-screen"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={closeEventModal}
-          >
+        {/* ── Full-screen event modal ── */}
+        <AnimatePresence>
+          {selectedEvent && (
             <motion.div
-              className="relative max-w-6xl w-screen sm:h-[85vh] overflow-hidden sm:rounded-3xl h-[100vh]"
-              initial={{ scale: 0.9 }}
-              animate={{ scale: 1 }}
-              exit={{ scale: 0.9 }}
-              onClick={(e) => e.stopPropagation()}
+              className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-md sm:p-6 p-0 w-screen"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={closeEventModal}
             >
-              {/* ── Skeleton — shown until the modal hero image loads ── */}
-              {!modalImgLoaded && (
-                <div className="absolute inset-0 bg-gray-300 animate-pulse" />
-              )}
+              <motion.div
+                className="relative max-w-6xl w-screen sm:h-[85vh] overflow-hidden sm:rounded-3xl h-[100vh]"
+                initial={{ scale: 0.9 }}
+                animate={{ scale: 1 }}
+                exit={{ scale: 0.9 }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Skeleton: shown until the modal hero image loads */}
+                {!modalImgLoaded && (
+                  <div className="absolute inset-0 bg-gray-300 animate-pulse" />
+                )}
 
-              <Image
-                src={selectedEvent.modalImage || selectedEvent.image}
-                alt={selectedEvent.name}
-                onLoad={() => setModalImgLoaded(true)}
-                className={`w-full h-full sm:object-contain object-contain transition-opacity duration-300 ${
-                  modalImgLoaded ? "opacity-100" : "opacity-0"
-                }`}
-              />
-              {/* <motion.img
-                key={currentImage}
-                src={selectedEvent.modalImage[currentImage]}
-                alt={selectedEvent.name}
-                initial={{ opacity: 0, scale: 1.05 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.4 }}
-                className="absolute inset-0 w-full h-full object-contain"
-              /> */}
-
-              {/* Rest of modal content only shown once the hero image is ready */}
-              {modalImgLoaded && (
-                <>
-                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
-
-                  {/* Title — stacked with the mobile Register button for upcoming events */}
-                  <div className="absolute sm:top-8 sm:left-8 left-4 right-4 sm:right-auto top-[88vh] flex flex-col gap-1.5 sm:block">
-                    <div className="sm:backdrop-blur-lg sm:bg-black/20 sm:border border-white/10 rounded-2xl sm:px-6 sm:py-2 bg-none border-0">
-                      <h2 className="text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] sm:text-2xl sm:font-bold font-sans text-xl line-clamp-1 font-medium">
-                        {selectedEvent.status === "upcoming"
-                          ? selectedEvent.name
-                              .toLowerCase()
-                              .replace(/\b\w/g, (c) => c.toUpperCase())
-                          : selectedEvent.name}
-                      </h2>
-                    </div>
-
-                    {/* ✅ Call to action — mobile only, stacked below the title for upcoming events */}
-                    {selectedEvent.status === "upcoming" && (
-                      <button
-                        onClick={() => setShowRegistration(true)}
-                        className="sm:hidden px-5 py-3 rounded-full bg-linear-to-r from-lime-800 to-lime-600 text-white text-sm font-medium cursor-pointer w-fit"
-                      >
-                        Call Now
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Location + Attendance chips — hidden on mobile for upcoming events */}
-                  <div
-                    className={`absolute md:top-8 sm:left-2/3 flex gap-4 sm:top-40  left-4 min-[375]:top-[88vh]  top-[94vh] sm:flex  ${
-                      selectedEvent.status === "upcoming" ? "hidden" : "flex"
+                {(selectedEvent.modalImage || selectedEvent.image) && (
+                  <Image
+                    src={selectedEvent.modalImage || selectedEvent.image}
+                    alt={selectedEvent.name}
+                    fill
+                    sizes="100vw"
+                    onLoad={() => setModalImgLoaded(true)}
+                    className={`object-contain transition-opacity duration-300 ${
+                      modalImgLoaded ? "opacity-100" : "opacity-0"
                     }`}
-                  >
-                    <div className="sm:bg-black/20 backdrop-blur-md sm:border border-white/10 rounded-xl sm:px-5 sm:py-3 sm:flex-col flex flex-row gap-0 items-center px-0 border-0 bg-none">
-                      <p className="text-white/70 text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-                        Location
-                      </p>
-                      <p className="text-white sm:font-semibold font-light text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] line-clamp-1">
-                        {selectedEvent.location}
-                      </p>
-                    </div>
-                    <div className="sm:bg-black/20 backdrop-blur-md sm:border border-white/10 rounded-xl sm:px-5 sm:py-3 sm:flex-col flex flex-row gap-0 items-center px-0 border-0 bg-none">
-                      <p className="text-white/70 text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-                        Attendance
-                      </p>
-                      <p className="text-white sm:font-semibold font-light text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
-                        {selectedEvent.attendees?.toLocaleString?.() ??
-                          selectedEvent.attendees}
-                      </p>
-                    </div>
-                  </div>
+                  />
+                )}
 
-                  {/* Highlights / features */}
-                  {/* Highlights / description — conditional per event type */}
-                  {(selectedEvent.features?.length > 0 ||
-                    (selectedEvent.status === "upcoming" &&
-                      selectedEvent?.description)) && (
+                {/* Rest of modal content only shown once the hero image is ready */}
+                {modalImgLoaded && (
+                  <>
+                    <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
+
+                    {/* Title */}
+                    <div className="absolute sm:top-8 sm:left-8 left-4 right-4 sm:right-auto top-[88vh] flex flex-col gap-1.5 sm:block">
+                      <div className="sm:backdrop-blur-lg sm:bg-black/20 sm:border border-white/10 rounded-2xl sm:px-6 sm:py-2 bg-none border-0">
+                        <h2 className="text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] sm:text-2xl sm:font-bold font-sans text-xl line-clamp-1 font-medium">
+                          {selectedEvent.status === "upcoming"
+                            ? selectedEvent.name
+                                .toLowerCase()
+                                .replace(/\b\w/g, (c) => c.toUpperCase())
+                            : selectedEvent.name}
+                        </h2>
+                      </div>
+
+                      {/* Call to action: mobile only, upcoming events */}
+                      {selectedEvent.status === "upcoming" && (
+                        <button
+                          onClick={() => setShowRegistration(true)}
+                          className="sm:hidden px-5 py-3 rounded-full bg-linear-to-r from-lime-800 to-lime-600 text-white text-sm font-medium cursor-pointer w-fit"
+                        >
+                          Call Now
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Location + Attendance chips: hidden on mobile for upcoming events */}
                     <div
-                      className={`absolute bottom-6 md:left-8 left-3.5 right-3.5 md:right-8 hidden sm:block ${
-                        selectedEvent.status === "upcoming"
-                          ? "max-w-md lg:max-w-2xl xl:max-w-4xl 2xl:max-w-[68rem]"
-                          : "max-w-md"
+                      className={`absolute md:top-8 sm:left-2/3 flex gap-4 sm:top-40  left-4 min-[375]:top-[88vh]  top-[94vh] sm:flex  ${
+                        selectedEvent.status === "upcoming" ? "hidden" : "flex"
                       }`}
                     >
-                      <div className="bg-black/20 backdrop-blur-lg border border-white/20 rounded-2xl p-4 relative">
-                        {/* ✅ Call-to-action — top-right corner of this box, upcoming events only */}
-                        {selectedEvent.status === "upcoming" && (
-                          <button
-                            onClick={() => setShowRegistration(true)}
-                            className="absolute top-3 right-4 px-5 py-2 rounded-full bg-linear-to-r from-lime-800 to-lime-600 text-white text-xs font-medium cursor-pointer hover:bg-[#245c3a] z-10"
-                          >
-                            Call Now
-                          </button>
-                        )}
-
-                        {/* Feature bullets — any event that has them */}
-                        {selectedEvent.features?.length > 0 && (
-                          <>
-                            <h3 className="text-white font-semibold mb-4 font-sans pr-32">
-                              Event Highlights
-                            </h3>
-                            <div className="space-y-3">
-                              {selectedEvent.features.map((feature) => (
-                                <div
-                                  key={feature}
-                                  className="flex items-center gap-3 text-white/90"
-                                >
-                                  <span className="text-lime-400">●</span>
-                                  {feature}
-                                </div>
-                              ))}
-                            </div>
-                          </>
-                        )}
-
-                        {/* Description — upcoming events only, expired events never show this */}
-                        {selectedEvent.status === "upcoming" &&
-                          selectedEvent?.description && (
-                            <>
-                              <h3 className="text-white font-semibold mb-2 font-sans pr-32">
-                                About the Event
-                              </h3>
-                              <p className="text-white/80 text-xs leading-tight sm:block hidden  text-justify">
-                                {selectedEvent.description}
-                              </p>
-                            </>
+                      <div className="sm:bg-black/20 backdrop-blur-md sm:border border-white/10 rounded-xl sm:px-5 sm:py-3 sm:flex-col flex flex-row gap-0 items-center px-0 border-0 bg-none">
+                        <p className="text-white/70 text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
+                          Location
+                        </p>
+                        <p className="text-white sm:font-semibold font-light text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] line-clamp-1">
+                          {selectedEvent.location}
+                        </p>
+                      </div>
+                      <div className="sm:bg-black/20 backdrop-blur-md sm:border border-white/10 rounded-xl sm:px-5 sm:py-3 sm:flex-col flex flex-row gap-0 items-center px-0 border-0 bg-none">
+                        <p className="text-white/70 text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
+                          Attendance
+                        </p>
+                        <p className="text-white sm:font-semibold font-light text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
+                          {Number(selectedEvent.attendees ?? 0).toLocaleString(
+                            "en-IN",
                           )}
+                          +
+                        </p>
                       </div>
                     </div>
-                  )}
-                </>
-              )}
 
-              <button
-                onClick={closeEventModal}
-                className="absolute top-3 right-3 w-12 h-12 rounded-full bg-black/30 backdrop-blur-md text-white cursor-pointer hover:bg-black/80"
-              >
-                ✕
-              </button>
+                    {/* Highlights / description */}
+                    {(selectedEvent.features?.length > 0 ||
+                      (selectedEvent.status === "upcoming" &&
+                        selectedEvent?.description)) && (
+                      <div
+                        className={`absolute bottom-6 md:left-8 left-3.5 right-3.5 md:right-8 hidden sm:block ${
+                          selectedEvent.status === "upcoming"
+                            ? "max-w-md lg:max-w-2xl xl:max-w-4xl 2xl:max-w-[68rem]"
+                            : "max-w-md"
+                        }`}
+                      >
+                        <div className="bg-black/20 backdrop-blur-lg border border-white/20 rounded-2xl p-4 relative">
+                          {/* Call-to-action: top-right corner, upcoming events only */}
+                          {selectedEvent.status === "upcoming" && (
+                            <button
+                              onClick={() => setShowRegistration(true)}
+                              className="absolute top-3 right-4 px-5 py-2 rounded-full bg-linear-to-r from-lime-800 to-lime-600 text-white text-xs font-medium cursor-pointer hover:bg-[#245c3a] z-10"
+                            >
+                              Call Now
+                            </button>
+                          )}
+
+                          {/* Feature bullets (only if an event has a features list) */}
+                          {selectedEvent.features?.length > 0 && (
+                            <>
+                              <h3 className="text-white font-semibold mb-4 font-sans pr-32">
+                                Event Highlights
+                              </h3>
+                              <div className="space-y-3">
+                                {selectedEvent.features.map((feature) => (
+                                  <div
+                                    key={feature}
+                                    className="flex items-center gap-3 text-white/90"
+                                  >
+                                    <span className="text-lime-400">●</span>
+                                    {feature}
+                                  </div>
+                                ))}
+                              </div>
+                            </>
+                          )}
+
+                          {/* Description: upcoming events only */}
+                          {selectedEvent.status === "upcoming" &&
+                            selectedEvent?.description && (
+                              <>
+                                <h3 className="text-white font-semibold mb-2 font-sans pr-32">
+                                  About the Event
+                                </h3>
+                                <p className="text-white/80 text-xs leading-tight sm:block hidden  text-justify">
+                                  {selectedEvent.description}
+                                </p>
+                              </>
+                            )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <button
+                  onClick={closeEventModal}
+                  className="absolute top-3 right-3 w-12 h-12 rounded-full bg-black/30 backdrop-blur-md text-white cursor-pointer hover:bg-black/80"
+                >
+                  ✕
+                </button>
+              </motion.div>
             </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </AnimatePresence>
 
-      {/* ── Registration form modal ── */}
-      <AnimatePresence>
-        {showRegistration && selectedEvent && (
-          <RegistrationModal
-            event={selectedEvent}
-            onClose={() => setShowRegistration(false)}
-          />
-        )}
-      </AnimatePresence>
+        {/* ── Registration form modal ── */}
+        <AnimatePresence>
+          {showRegistration && selectedEvent && (
+            <RegistrationModal
+              event={selectedEvent}
+              onClose={() => setShowRegistration(false)}
+            />
+          )}
+        </AnimatePresence>
 
-      {/* End-of-section footer — same as feed */}
-      <div className="flex flex-col items-center py-8 gap-2">
-        <div className="rounded-full flex items-center justify-center w-12 h-12 bg-gradient-to-br from-[#d4456a] to-[#f9a8c9]">
-          <Image src={logo} alt="Krishivikas Logo" loading="lazy" alt="abybaby logo"/>
+        {/* End-of-section footer */}
+        <div className="flex flex-col items-center py-8 gap-2">
+          <div className="rounded-full flex items-center justify-center w-12 h-12 bg-gradient-to-br from-[#d4456a] to-[#f9a8c9]">
+            <Image src={logo} alt="abybaby logo" loading="lazy" />
+          </div>
+          <p className="text-[13px] text-[#8e8e93] text-center">
+            You've seen all recent events.
+            <br />
+          </p>
+          <Link
+            href={"/digital"}
+            className="mt-0 flex items-center gap-2 font-base flex-row justify-center cursor-pointer text-[#579F63]"
+          >
+            Explore More
+            <ArrowRight size={16} />
+          </Link>
         </div>
-        <p className="text-[13px] text-[#8e8e93] text-center">
-          You've seen all recent events.
-          <br />
-        </p>
-        <Link
-          href={"/digital"}
-          className="mt-0 flex items-center gap-2 font-base flex-row justify-center cursor-pointer text-[#579F63]"
-        >
-          Explore More
-          <ArrowRight size={16} />
-        </Link>
       </div>
-    </div>
     </>
   );
 }

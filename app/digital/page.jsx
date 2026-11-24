@@ -7,9 +7,25 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import logo from "../../public/assets/images/logo.webp";
-import { DIGITAL_PROJECTS_ALL } from "../../public/digital/digital";
 import { buildDigitalSchema } from "../seo/digitalSchema";
+
+// Digital list API (POST). Folder: app/api/digitals-list/route.js
+const API_URL = "/api/digitals-list";
+
+// Converts one database row into the shape this page already uses
+const mapDigital = (d) => ({
+  id: d.id,
+  name: d.title,
+  image: d.headerBanner, // card thumbnail
+  modalImage: [d.headerBanner, ...(d.otherFilePaths ?? [])], // modal gallery
+});
+
 export default function Page({ onNavigate }) {
+  // ── Data loaded from the API ──
+  const [projects, setProjects] = useState([]);
+  const [isFetching, setIsFetching] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
   const [selectedProject, setSelectedProject] = useState(null);
   const [currentImage, setCurrentImage] = useState(0);
   const [visibleCount, setVisibleCount] = useState(3);
@@ -21,21 +37,50 @@ export default function Page({ onNavigate }) {
     typeof window !== "undefined" ? window.innerHeight : 0,
   );
 
-  // ── Full data pool — add more entries here to extend the list
+  // Fetch the digital list once when the page loads
+  useEffect(() => {
+    let cancelled = false;
 
-  const visibleProjects = DIGITAL_PROJECTS_ALL.slice(0, visibleCount);
-  const hasMore = visibleCount < DIGITAL_PROJECTS_ALL.length;
+    fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ limit: 100 }), // the API allows up to 100 per request
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to load digital projects");
+        return res.json();
+      })
+      .then((json) => {
+        if (!cancelled) setProjects((json.data ?? []).map(mapDigital));
+      })
+      .catch((err) => {
+        console.error(err);
+        if (!cancelled)
+          setLoadError(
+            "Could not load digital projects. Please try again later.",
+          );
+      })
+      .finally(() => {
+        if (!cancelled) setIsFetching(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ── "Load more" now works on the fetched list ──
+  const visibleProjects = projects.slice(0, visibleCount);
+  const hasMore = visibleCount < projects.length;
 
   const loadMore = useCallback(() => {
     if (isLoading || !hasMore) return;
     setIsLoading(true);
     setTimeout(() => {
-      setVisibleCount((prev) =>
-        Math.min(prev + 3, DIGITAL_PROJECTS_ALL.length),
-      );
+      setVisibleCount((prev) => Math.min(prev + 3, projects.length));
       setIsLoading(false);
     }, 600);
-  }, [isLoading, hasMore]);
+  }, [isLoading, hasMore, projects.length]);
 
   // Watch sentinel div — fires loadMore when it enters the viewport
   useEffect(() => {
@@ -119,14 +164,18 @@ export default function Page({ onNavigate }) {
     if (dx < 0) goNextImage();
     else goPrevImage();
   };
-const digitalSchemas = buildDigitalSchema(DIGITAL_PROJECTS_ALL);
+
+  const digitalSchemas = buildDigitalSchema(projects);
+
   return (
     <>
-      <JsonLd data={buildBreadcrumbSchema([
-  { name: "Digitals", url: "https://abybabyevents.com/digital" }
-])} />
-   {digitalSchemas.map((schema, i) => (
-        <JsonLd key={i} data={schema} />  
+      <JsonLd
+        data={buildBreadcrumbSchema([
+          { name: "Digitals", url: "https://abybabyevents.com/digital" },
+        ])}
+      />
+      {digitalSchemas.map((schema, i) => (
+        <JsonLd key={i} data={schema} />
       ))}
       <div className="w-full min-h-screen bg-background min-[1160px]:mx-20 min-[770px]:mx-16 mx-0">
         {/* Header */}
@@ -142,32 +191,52 @@ const digitalSchemas = buildDigitalSchema(DIGITAL_PROJECTS_ALL);
 
         {/* Cards */}
         <div className="px-2 py-5">
-          <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-2 gap-5 ">
-            {visibleProjects.map((project, index) => (
-              <motion.div
-                key={project.id}
-                initial={
-                  index >= visibleCount - 3 ? { opacity: 0, y: 20 } : false
-                }
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35, delay: (index % 3) * 0.08 }}
-                whileHover={{ y: -3 }}
-                onClick={() => {
-                  setSelectedProject(project);
-                  setCurrentImage(0);
-                }}
-                className="overflow-hidden rounded-2xl bg-white shadow-sm cursor-pointer border border-[#f0f0f5] min-h-[350px] "
-              >
-                <div className="relative">
-                  <img
-                    src={imgSrc(project.image)}
-                    alt={project.name}
-                    className="w-full object-cover transition-transform duration-500 hover:scale-105 h-full"
-                  />
-                </div>
-              </motion.div>
-            ))}
-          </div>
+          {isFetching ? (
+            /* Loading skeletons while the API responds */
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-2 gap-5">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={`skeleton-${i}`}
+                  className="rounded-2xl bg-gray-200 animate-pulse min-h-[350px]"
+                />
+              ))}
+            </div>
+          ) : loadError ? (
+            <p className="text-center text-red-500 text-sm py-10">
+              {loadError}
+            </p>
+          ) : projects.length === 0 ? (
+            <p className="text-center text-gray-500 text-sm py-10">
+              No digital projects at the moment.
+            </p>
+          ) : (
+            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-2 gap-5 ">
+              {visibleProjects.map((project, index) => (
+                <motion.div
+                  key={project.id}
+                  initial={
+                    index >= visibleCount - 3 ? { opacity: 0, y: 20 } : false
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: (index % 3) * 0.08 }}
+                  whileHover={{ y: -3 }}
+                  onClick={() => {
+                    setSelectedProject(project);
+                    setCurrentImage(0);
+                  }}
+                  className="overflow-hidden rounded-2xl bg-white shadow-sm cursor-pointer border border-[#f0f0f5] min-h-[350px] "
+                >
+                  <div className="relative">
+                    <img
+                      src={imgSrc(project.image)}
+                      alt={project.name}
+                      className="w-full object-cover transition-transform duration-500 hover:scale-105 h-full"
+                    />
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* ── Infinite scroll sentinel & spinner ── */}
@@ -190,8 +259,8 @@ const digitalSchemas = buildDigitalSchema(DIGITAL_PROJECTS_ALL);
           </div>
         )}
 
-        {/* Footer — only shown once all cards are loaded */}
-        {!hasMore && (
+        {/* Footer — only shown once the list has loaded and all cards are visible */}
+        {!hasMore && !isFetching && !loadError && (
           <div className="flex flex-col items-center py-8 gap-2">
             <div className="rounded-full flex items-center justify-center w-12 h-12 bg-[linear-gradient(135deg,#65A30D_0%,#A3E635_100%)]">
               <Image src={logo} alt="Krishivikas logo " loading="lazy" />
@@ -201,7 +270,7 @@ const digitalSchemas = buildDigitalSchema(DIGITAL_PROJECTS_ALL);
             </p>
             <Link
               href="/exhibition"
-              onClick={() => onNavigate("exhibition")}
+              onClick={() => onNavigate?.("exhibition")}
               className="mt-0 flex items-center gap-2 font-base flex-row justify-center cursor-pointer text-[#579F63]"
             >
               Explore More
