@@ -1,5 +1,3 @@
-// import JsonLd from "../../components/JsonLd";
-// import { buildBreadcrumbSchema } from "../../seo/breadcrumbSchema";
 "use client";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "motion/react";
@@ -7,34 +5,30 @@ import { ArrowRight } from "lucide-react";
 import JsonLd from "../components/JsonLd";
 import Image from "next/image";
 import logo from "../../public/assets/images/logo.webp";
-import miaCover from "../../public/assets/images/mia/mia3.webp";
-import mallCover from "../../public/assets/images/zira/zira1.webp";
-import rallyCover from "../../public/assets/images/drumtao/dt6.webp";
-import tataCover from "../../public/assets/images/arun/aarun1.webp";
-import mia1 from "../../public/assets/images/mia/mia 1.webp";
-import mia2 from "../../public/assets/images/mia/mia2.webp";
-import mia3 from "../../public/assets/images/mia/mia3.webp";
-import mia4 from "../../public/assets/images/mia/mia 2.webp";
-import mall1 from "../../public/assets/images/zira/zira2.webp";
-import mall2 from "../../public/assets/images/zira/zira3.webp";
-import mall3 from "../../public/assets/images/zira/zira4.webp";
-import mall4 from "../../public/assets/images/zira/zira1.webp";
-import rally1 from "../../public/assets/images/drumtao/dt2.webp";
-import rally2 from "../../public/assets/images/drumtao/dt3.webp";
-import rally3 from "../../public/assets/images/drumtao/dt4.webp";
-import rally4 from "../../public/assets/images/drumtao/dt5.webp";
-import rally5 from "../../public/assets/images/drumtao/dt6.webp";
-import rally6 from "../../public/assets/images/drumtao/dt7.webp";
-import tata1 from "../../public/assets/images/arun/arun2.webp";
-import tata2 from "../../public/assets/images/arun/arun3.webp";
-import tata3 from "../../public/assets/images/arun/arun4.webp";
-import tata4 from "../../public/assets/images/arun/arun5.webp";
-import tata5 from "../../public/assets/images/arun/arun6.webp";
-import tata6 from "../../public/assets/images/arun/arun7.webp";
-import { ACTIVATIONS_ALL } from "../../public/activations/activations";
 import Link from "next/link";
 import { buildActivationsSchema } from "../seo/activationSchema";
 import { buildBreadcrumbSchema } from "../seo/breadcrumbSchema";
+
+// Activation list API (POST). Folder: app/api/activations-list/route.js
+const API_URL = "/api/activations-list";
+
+// Converts one database row into the shape this page already uses
+const mapActivation = (a) => {
+  const others = Array.isArray(a.othersFilePath) ? a.othersFilePath : [];
+  return {
+    id: a.id,
+    title: a.title,
+    type: a.activationType,
+    audience: a.audianceReach,
+    image: a.headerBanner, // card thumbnail
+    // modal gallery; falls back to the header banner if no other files exist
+    gallery: others.length > 0 ? others : [a.headerBanner],
+  };
+};
+
+const formatAudience = (n) =>
+  typeof n === "number" ? n.toLocaleString("en-IN") : n;
+
 // ── Skeleton for a single activation card ────────────────────────────────────
 function ActivationCardSkeleton() {
   return (
@@ -52,6 +46,11 @@ function ActivationCardSkeleton() {
 }
 
 export default function Page({ onNavigate }) {
+  // ── Data loaded from the API ──
+  const [activations, setActivations] = useState([]);
+  const [isFetching, setIsFetching] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
   const [selectedActivation, setSelectedActivation] = useState(null);
   const [hoveredProject, setHoveredProject] = useState(null);
   const [currentImage, setCurrentImage] = useState(0);
@@ -63,6 +62,36 @@ export default function Page({ onNavigate }) {
     typeof window !== "undefined" ? window.innerHeight : 0,
   );
 
+  // Fetch the activation list once when the page loads
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ limit: 100 }), // the API allows up to 100 per request
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to load activations");
+        return res.json();
+      })
+      .then((json) => {
+        if (!cancelled) setActivations((json.data ?? []).map(mapActivation));
+      })
+      .catch((err) => {
+        console.error(err);
+        if (!cancelled)
+          setLoadError("Could not load activations. Please try again later.");
+      })
+      .finally(() => {
+        if (!cancelled) setIsFetching(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
@@ -71,6 +100,7 @@ export default function Page({ onNavigate }) {
     vv.addEventListener("resize", updateHeight);
     return () => vv.removeEventListener("resize", updateHeight);
   }, []);
+
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 767px)");
     const update = () => setIsMobile(mq.matches);
@@ -79,17 +109,18 @@ export default function Page({ onNavigate }) {
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  const visibleActivations = ACTIVATIONS_ALL.slice(0, visibleCount);
-  const hasMore = visibleCount < ACTIVATIONS_ALL.length;
+  // ── "Load more" now works on the fetched list ──
+  const visibleActivations = activations.slice(0, visibleCount);
+  const hasMore = visibleCount < activations.length;
 
   const loadMore = useCallback(() => {
     if (isLoading || !hasMore) return;
     setIsLoading(true);
     setTimeout(() => {
-      setVisibleCount((prev) => Math.min(prev + 4, ACTIVATIONS_ALL.length));
+      setVisibleCount((prev) => Math.min(prev + 4, activations.length));
       setIsLoading(false);
     }, 600);
-  }, [isLoading, hasMore]);
+  }, [isLoading, hasMore, activations.length]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -134,7 +165,9 @@ export default function Page({ onNavigate }) {
       goNextImage(); // swiped left -> next
     else goPrevImage(); // swiped right -> prev
   };
-  const activationSchemas = buildActivationsSchema(ACTIVATIONS_ALL);
+
+  const activationSchemas = buildActivationsSchema(activations);
+
   return (
     <>
       <JsonLd
@@ -159,56 +192,76 @@ export default function Page({ onNavigate }) {
 
         {/* Cards */}
         <div className="px-2 py-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {visibleActivations.map((item, index) => (
-              <motion.div
-                key={item.id}
-                initial={
-                  index >= visibleCount - 4 ? { opacity: 0, y: 20 } : false
-                }
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35, delay: (index % 4) * 0.07 }}
-                whileHover={{ y: -3 }}
-                onClick={() => {
-                  setSelectedActivation(item);
-                  setCurrentImage(0);
-                }}
-                onMouseEnter={() => setHoveredProject(item)}
-                onMouseLeave={() => setHoveredProject(null)}
-                className="overflow-hidden rounded-2xl bg-white border border-gray-100 shadow-sm cursor-pointer "
-              >
-                <div className="relative">
-                  <Image
-                    src={item.image}
-                    alt={item.title}
-                    className="w-full object-cover transition-transform duration-500 hover:scale-105 h-[240px]"
-                  />
-                  <span className="absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-linear-to-r from-lime-800 via-lime-600 to-lime-500  text-white">
-                    {item.type}
-                  </span>
-                </div>
-                <div className="p-4">
-                  <h3 className="font-semibold text-gray-900 leading-snug font-sans md:text-xl text-sm">
-                    {item.title}
-                  </h3>
-                  <div className="mt-3 flex items-center justify-between">
-                    <span className="text-gray-500 text-[13px]">
-                      Audience Reach
-                    </span>
-                    <span className="text-lime-500 text-sm  font-semibold">
-                      {item.audience}
+          {isFetching ? (
+            /* Loading skeletons while the API responds */
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <ActivationCardSkeleton key={`fetching-${i}`} />
+              ))}
+            </div>
+          ) : loadError ? (
+            <p className="text-center text-red-500 text-sm py-10">
+              {loadError}
+            </p>
+          ) : activations.length === 0 ? (
+            <p className="text-center text-gray-500 text-sm py-10">
+              No activations at the moment.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {visibleActivations.map((item, index) => (
+                <motion.div
+                  key={item.id}
+                  initial={
+                    index >= visibleCount - 4 ? { opacity: 0, y: 20 } : false
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, delay: (index % 4) * 0.07 }}
+                  whileHover={{ y: -3 }}
+                  onClick={() => {
+                    setSelectedActivation(item);
+                    setCurrentImage(0);
+                  }}
+                  onMouseEnter={() => setHoveredProject(item)}
+                  onMouseLeave={() => setHoveredProject(null)}
+                  className="overflow-hidden rounded-2xl bg-white border border-gray-100 shadow-sm cursor-pointer "
+                >
+                  {/* String paths from the database need fill + a sized parent */}
+                  <div className="relative h-[240px] w-full overflow-hidden">
+                    <Image
+                      src={item.image}
+                      alt={item.title}
+                      fill
+                      sizes="(max-width: 768px) 100vw, 50vw"
+                      className="object-cover transition-transform duration-500 hover:scale-105"
+                    />
+                    <span className="absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-linear-to-r from-lime-800 via-lime-600 to-lime-500  text-white">
+                      {item.type}
                     </span>
                   </div>
-                </div>
-              </motion.div>
-            ))}
-
-            {/* ── Skeleton cards while loading more ── */}
-            {isLoading &&
-              Array.from({ length: 4 }).map((_, i) => (
-                <ActivationCardSkeleton key={`skeleton-${i}`} />
+                  <div className="p-4">
+                    <h3 className="font-semibold text-gray-900 leading-snug font-sans md:text-xl text-sm">
+                      {item.title}
+                    </h3>
+                    <div className="mt-3 flex items-center justify-between">
+                      <span className="text-gray-500 text-[13px]">
+                        Audience Reach
+                      </span>
+                      <span className="text-lime-500 text-sm  font-semibold">
+                        {formatAudience(item.audience)}
+                      </span>
+                    </div>
+                  </div>
+                </motion.div>
               ))}
-          </div>
+
+              {/* ── Skeleton cards while loading more ── */}
+              {isLoading &&
+                Array.from({ length: 4 }).map((_, i) => (
+                  <ActivationCardSkeleton key={`skeleton-${i}`} />
+                ))}
+            </div>
+          )}
 
           {/* Desktop hover preview panel */}
           <div className="hidden xl:block w-64 2xl:w-100 fixed flex-shrink-0 right-[10vw] top-[15vh]">
@@ -225,7 +278,10 @@ export default function Page({ onNavigate }) {
                   <Image
                     src={hoveredProject.image}
                     alt={hoveredProject.title}
-                    className="w-full rounded-xl object-cover mb-4 aspect-auto"
+                    width={600}
+                    height={400}
+                    sizes="400px"
+                    className="w-full h-auto rounded-xl object-cover mb-4"
                   />
                   <h3 className="font-semibold text-gray-900 font-sans text-sm mb-3">
                     {hoveredProject.title}
@@ -236,24 +292,10 @@ export default function Page({ onNavigate }) {
                         Audience Reach
                       </p>
                       <p className="text-xs font-semibold text-gray-800">
-                        {hoveredProject.audience}
+                        {formatAudience(hoveredProject.audience)}
                       </p>
                     </div>
                   </div>
-                  {/* <p className="text-xs text-gray-400 uppercase tracking-wider mb-2 font-medium">
-                    Highlights
-                  </p>
-                  <div className="space-y-2">
-                    {hoveredProject.highlights.map((h) => (
-                      <div
-                        key={h}
-                        className="flex items-center gap-2 text-sm text-gray-700"
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-lime-400 flex-shrink-0" />
-                        {h}
-                      </div>
-                    ))}
-                  </div> */}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -263,8 +305,8 @@ export default function Page({ onNavigate }) {
         {/* ── Infinite scroll sentinel ── */}
         {hasMore && <div ref={sentinelRef} className="h-2" />}
 
-        {/* Footer — only shown once all cards are loaded */}
-        {!hasMore && (
+        {/* Footer — only shown once the list has loaded and all cards are visible */}
+        {!hasMore && !isFetching && !loadError && (
           <div className="flex flex-col items-center py-8 gap-2">
             <div className="rounded-full flex items-center justify-center w-12 h-12 bg-[linear-gradient(135deg,#d4456a_0%,#f9a8c9_100%)]">
               <Image src={logo} alt="Krishivikas Logo" loading="lazy" />
@@ -274,7 +316,7 @@ export default function Page({ onNavigate }) {
             </p>
             <Link
               href={"/profile"}
-              onClick={() => onNavigate("profile")}
+              onClick={() => onNavigate?.("profile")}
               className="mt-0 flex items-center gap-2 font-base flex-row justify-center cursor-pointer text-[#579F63]"
             >
               Explore More
@@ -308,7 +350,7 @@ export default function Page({ onNavigate }) {
               <AnimatePresence mode="wait">
                 <motion.img
                   key={currentImage}
-                  src={selectedActivation.gallery[currentImage].src}
+                  src={selectedActivation.gallery[currentImage]}
                   alt={selectedActivation.title}
                   initial={{ opacity: 0, scale: 1.05 }}
                   animate={{ opacity: 1, scale: 1 }}
@@ -319,8 +361,8 @@ export default function Page({ onNavigate }) {
               </AnimatePresence>
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/20 to-black/30" />
 
-              {/* Arrow prev — desktop only */}
-              {!isMobile && (
+              {/* Arrow prev — desktop only, only when multiple images */}
+              {!isMobile && selectedActivation.gallery.length > 1 && (
                 <button
                   onClick={goPrevImage}
                   className="hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 sm:w-14 sm:h-14 rounded-full z-50 bg-black/40 backdrop-blur-md text-white text-3xl items-center justify-center hover:bg-black/60 transition h-10 w-10 cursor-pointer"
@@ -329,8 +371,8 @@ export default function Page({ onNavigate }) {
                 </button>
               )}
 
-              {/* Arrow next — desktop only */}
-              {!isMobile && (
+              {/* Arrow next — desktop only, only when multiple images */}
+              {!isMobile && selectedActivation.gallery.length > 1 && (
                 <button
                   onClick={goNextImage}
                   className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 z-50 sm:w-14 sm:h-14 rounded-full bg-black/40 backdrop-blur-md text-white text-3xl items-center justify-center hover:bg-black/60 transition h-10 w-10 cursor-pointer"
@@ -358,53 +400,47 @@ export default function Page({ onNavigate }) {
               >
                 <p className="text-white sm:text-sm text-xs">Audience Reach:</p>
                 <h3 className="text-white md:text-3xl font-bold font-sans sm:text-xl text-xs">
-                  {selectedActivation.audience}
+                  {formatAudience(selectedActivation.audience)}
                 </h3>
               </div>
-              {/* <div className="absolute bottom-6 md:right-10 w-[280px] backdrop-blur-xl bg-white/10 border border-white/20 rounded-2xl p-6 right-1 hidden sm:block">
-                <h4 className="text-white font-semibold mb-4 font-sans">
-                  Activation Highlights
-                </h4>
-                <div className="space-y-1">
-                  {selectedActivation.highlights.map((highlight) => (
-                    <div
-                      key={highlight}
-                      className="flex items-center gap-2 text-white text-xs"
-                    >
-                      <span className="w-1 h-1 rounded-full bg-lime-400 text-xs " />
-                      {highlight}
-                    </div>
+
+              {/* Dots — only when multiple images */}
+              {selectedActivation.gallery.length > 1 && (
+                <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex gap-3">
+                  {selectedActivation.gallery.map((_, index) => (
+                    <button
+                      key={index}
+                      onClick={() => setCurrentImage(index)}
+                      className={`transition-all rounded-full ${currentImage === index ? "w-8 h-3 bg-white" : "w-3 h-3 bg-white/40"}`}
+                    />
                   ))}
                 </div>
-              </div> */}
-              <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex gap-3">
-                {selectedActivation.gallery.map((_, index) => (
-                  <button
-                    key={index}
-                    onClick={() => setCurrentImage(index)}
-                    className={`transition-all rounded-full ${currentImage === index ? "w-8 h-3 bg-white" : "w-3 h-3 bg-white/40"}`}
-                  />
-                ))}
-              </div>
-              <div className="absolute bottom-20 left-1/2 -translate-x-1/2 md:flex gap-3 hidden">
-                {selectedActivation.gallery.map((image, index) => (
-                  <button
-                    key={index}
-                    onClick={() => setCurrentImage(index)}
-                    className={`overflow-hidden rounded-lg border-2 ${currentImage === index ? "border-white" : "border-white/30"}`}
-                  >
-                    <Image
-                      src={image}
-                      alt={
-                        selectedActivation?.name ??
-                        selectedActivation?.title ??
-                        `Activation image ${index + 1}`
-                      }
-                      className="w-20 h-14 object-cover"
-                    />
-                  </button>
-                ))}
-              </div>
+              )}
+
+              {/* Thumbnail strip — desktop only, only when multiple images */}
+              {selectedActivation.gallery.length > 1 && (
+                <div className="absolute bottom-20 left-1/2 -translate-x-1/2 md:flex gap-3 hidden">
+                  {selectedActivation.gallery.map((image, index) => (
+                    <button
+                      key={index}
+                      onClick={() => setCurrentImage(index)}
+                      className={`overflow-hidden rounded-lg border-2 ${currentImage === index ? "border-white" : "border-white/30"}`}
+                    >
+                      {/* fill needs a sized, relative parent */}
+                      <div className="relative w-20 h-14">
+                        <Image
+                          src={image}
+                          alt={`${selectedActivation.title} image ${index + 1}`}
+                          fill
+                          sizes="80px"
+                          className="object-cover"
+                        />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <button
                 onClick={() => setSelectedActivation(null)}
                 className="absolute top-3 right-3 w-10 h-10 rounded-full bg-black/50 backdrop-blur-md text-white text-xl flex items-center justify-center cursor-pointer hover:bg-black/80"
