@@ -172,11 +172,20 @@ export default function SidebarCarousel({ studies, activeId, onSelect }) {
           : "border-[rgba(87,159,99,0.2)]"
       }`}
     >
-      <div className="aspect-video overflow-hidden">
+      {/* <div className="aspect-video overflow-hidden">
         <Image
           src={study.heroImage}
           alt={study.title}
           className="w-full h-full object-cover block"
+        />
+      </div> */}
+      <div className="relative aspect-video overflow-hidden">
+        <Image
+          src={study.heroImage}
+          alt={study.title}
+          fill
+          sizes="180px"
+          className="object-cover"
         />
       </div>
       <div className="px-[10px] py-2">

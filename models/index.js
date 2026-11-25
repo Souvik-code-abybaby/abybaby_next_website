@@ -4,6 +4,7 @@ import Message from "./message-sent";
 import Digital from "./Digital";
 import Exhibition from "./Exhibition";
 import Activation from "./Activation";
+import CaseStudy from "./caseStudy";
 const g = globalThis;
 
 // Creates missing tables once per server start.
@@ -18,4 +19,4 @@ export function initDb() {
   return g.__dbReady;
 }
 
-export { sequelize, Event,Message,Digital,Exhibition ,Activation};
+export { sequelize, Event,Message,Digital,Exhibition ,Activation,CaseStudy};
