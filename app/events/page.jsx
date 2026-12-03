@@ -653,14 +653,7 @@ console.log(upcoming);
                       </div>
 
                       {/* Call to action: mobile only, upcoming events */}
-                      {selectedEvent.status === "upcoming" && (
-                        <button
-                          onClick={() => setShowRegistration(true)}
-                          className="sm:hidden px-5 py-3 rounded-full bg-linear-to-r from-lime-800 to-lime-600 text-white text-sm font-medium cursor-pointer w-fit"
-                        >
-                          Call Now
-                        </button>
-                      )}
+                 
                     </div>
 
                     {/* Location + Attendance chips: hidden on mobile for upcoming events */}
@@ -703,14 +696,7 @@ console.log(upcoming);
                       >
                         <div className="bg-black/20 backdrop-blur-lg border border-white/20 rounded-2xl p-4 relative">
                           {/* Call-to-action: top-right corner, upcoming events only */}
-                          {selectedEvent.status === "upcoming" && (
-                            <button
-                              onClick={() => setShowRegistration(true)}
-                              className="absolute top-3 right-4 px-5 py-2 rounded-full bg-linear-to-r from-lime-800 to-lime-600 text-white text-xs font-medium cursor-pointer hover:bg-[#245c3a] z-10"
-                            >
-                              Call Now
-                            </button>
-                          )}
+                        
 
                           {/* Feature bullets (only if an event has a features list) */}
                           {selectedEvent.features?.length > 0 && (
